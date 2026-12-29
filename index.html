@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Moon Munch</title>
+  <style>
+    :root { color-scheme: dark; --ink:#eef4ff; --cyan:#61d7ff; --pink:#ff79b8; --gold:#ffc857; }
+    * { box-sizing:border-box; }
+    html,body { width:100%; height:100%; margin:0; overflow:hidden; font-family:Arial,system-ui,sans-serif; background:#09091a; }
+    body { touch-action:none; }
+    canvas { display:block; width:100%; height:100%; }
+    #hud { position:fixed; inset:0 0 auto 0; height:82px; pointer-events:none; display:flex; align-items:flex-start; justify-content:space-between; padding:18px 22px; }
+    .brand { display:flex; align-items:center; gap:10px; text-shadow:0 2px 12px #000; }
+    .logo { width:38px;height:38px;border-radius:50%; background:linear-gradient(145deg,#ffdc78,#ff8c73); border:3px solid #fff0; box-shadow:0 0 20px #ff9e62aa; position:relative; }
+    .logo:after { content:""; position:absolute; width:8px;height:8px;border-radius:50%;background:#7b4168;right:7px;top:9px; }
+    .brand b { font-size:20px; letter-spacing:.5px; }
+    .brand small { display:block;color:#aaaeca;font-size:11px;margin-top:2px; }
+    #scoreBox { text-align:right; text-shadow:0 2px 12px #000; }
+    #scoreBox strong { color:var(--gold);font-size:24px; }
+    #goal { margin-top:4px;font-size:12px;color:#c4c8da; }
+    #toast { position:fixed; left:50%; top:94px; transform:translate(-50%, -15px); opacity:0; padding:9px 15px; border:1px solid #ffffff22; border-radius:99px; background:#15172ad9; backdrop-filter:blur(8px); font-weight:800; transition:.25s; pointer-events:none; }
+    #toast.show { opacity:1; transform:translate(-50%,0); }
+    #controls { position:fixed; left:18px; right:18px; bottom:18px; display:flex; justify-content:space-between; align-items:flex-end; pointer-events:none; }
+    #stick { width:118px;height:118px;border-radius:50%;border:2px solid #ffffff18;background:#ffffff09; position:relative; opacity:.8; pointer-events:auto; display:none; }
+    #knob { width:54px;height:54px;border-radius:50%;position:absolute;left:32px;top:32px;background:#ffffff26;border:2px solid #ffffff55; }
+    #grab { width:78px;height:78px;border-radius:50%;border:2px solid #ffd1e9aa;background:linear-gradient(145deg,#ff71b2,#a95bd0);box-shadow:0 8px 28px #b74ec955,inset 0 2px 0 #ffffff55; color:white;font-weight:900;font-size:13px;pointer-events:auto;display:none; }
+    #grab.active { transform:scale(.94); filter:brightness(1.25); }
+    #menu { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:radial-gradient(circle at 50% 55%,#20224baa,#09091ad9); z-index:10; }
+    #panel { width:min(420px,calc(100% - 36px)); text-align:center; padding:28px 24px 24px; border-radius:26px; background:linear-gradient(145deg,#242644ee,#15152cee); border:1px solid #ffffff18; box-shadow:0 24px 80px #0008; }
+    #panel h1 { margin:4px 0 8px; font-size:46px; letter-spacing:-2px; }
+    #panel h1 span { color:#ffc857; }
+    #panel p { color:#c3c6d8; line-height:1.55; margin:0 auto 20px; max-width:330px; }
+    #start { border:0;border-radius:14px;padding:15px 24px; min-width:180px;color:#261832;font-weight:900;font-size:16px;background:linear-gradient(135deg,#ffc857,#ff8e73); box-shadow:0 10px 30px #ff9d6844; cursor:pointer; }
+    .hidden { display:none!important; }
+    @media (pointer:coarse) { #stick,#grab { display:block; } }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="hud">
+    <div class="brand"><div class="logo"></div><div><b>MOON MUNCH</b><small>Snack Run</small></div></div>
+    <div id="scoreBox"><strong id="score">0 / 8</strong><div id="goal">snacklings collected</div></div>
+  </div>
+  <div id="toast">MUNCH!</div>
+  <div id="controls"><div id="stick"><div id="knob"></div></div><button id="grab">GRAB</button></div>
+  <div id="menu">
+    <div id="panel">
+      <h1>Moon <span>Munch</span></h1>
+      <p>Chase the glowing snacklings, grab them, and gobble them up. Grow from a tiny moonlet into a cosmic feast!</p>
+      <button id="start">START RUN</button>
+    </div>
+  </div>
+<script>
+(() => {
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+let W=0,H=0,DPR=1,playing=false,last=0,keys={},time=0,score=0,shake=0;
+const menu=document.getElementById('menu'),scoreEl=document.getElementById('score'),toast=document.getElementById('toast'),grabBtn=document.getElementById('grab');
+const player={x:0,y:0,r:36,vx:0,vy:0,grabbing:false,grabT:0};
+let snack=[];
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*DPR;canvas.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);}
+addEventListener('resize',resize);resize();
+function reset(){score=0;player.x=W*.5;player.y=H*.58;player.r=36;player.vx=0;player.vy=0;snack=[];for(let i=0;i<8;i++)spawn();updateScore();}
+function spawn(){let x,y,safe=0;do{x=50+Math.random()*Math.max(100,W-100);y=120+Math.random()*Math.max(100,H-180);safe++;}while(Math.hypot(x-player.x,y-player.y)<180&&safe<40);snack.push({x,y,r:12+Math.random()*5,vx:(Math.random()*2-1)*28,vy:(Math.random()*2-1)*28,phase:Math.random()*6,grabbed:false,eat:0,color:['#68dfff','#ff83ba','#ffc857','#9ce879'][Math.floor(Math.random()*4)]});}
+function updateScore(){scoreEl.textContent=`${score} / 8`;}
+function loop(t){let dt=Math.min(.033,(t-last)/1000||0);last=t;if(playing)update(dt);draw();requestAnimationFrame(loop)}
+function update(dt){time+=dt;let ax=0,ay=0;if(keys.ArrowLeft||keys.a)ax--;if(keys.ArrowRight||keys.d)ax++;if(keys.ArrowUp||keys.w)ay--;if(keys.ArrowDown||keys.s)ay++;
+  if(touchMove){ax=touchMove.x;ay=touchMove.y}
+  let len=Math.hypot(ax,ay)||1;if(Math.abs(ax)+Math.abs(ay)>0){player.vx+=ax/len*700*dt;player.vy+=ay/len*700*dt}
+  player.vx*=Math.pow(.08,dt);player.vy*=Math.pow(.08,dt);player.x+=player.vx*dt;player.y+=player.vy*dt;
+  player.x=Math.max(player.r+10,Math.min(W-player.r-10,player.x));player.y=Math.max(88+player.r*.3,Math.min(H-player.r-18,player.y));
+  for(const s of snack){if(s.grabbed){s.eat+=dt;let tx=player.x,ty=player.y-Math.min(8,player.r*.25);let k=1-Math.pow(.08,dt);s.x+= (tx-s.x)*k;s.y+=(ty-s.y)*k;if(s.eat>.28){s.eaten=true;s.grabbed=false;score++;player.r=Math.min(68,36+score*4);shake=8;showToast(['MUNCH!','NOM NOM!','COSMIC SNACK!','GULP!'][score%4]);updateScore();if(score>=8)setTimeout(win,300)}}else{s.phase+=dt*2;s.x+=s.vx*dt;s.y+=s.vy*dt;if(s.x<25||s.x>W-25)s.vx*=-1;if(s.y<100||s.y>H-25)s.vy*=-1}}
+  snack=snack.filter(s=>!s.eaten);
+  player.grabT=Math.max(0,player.grabT-dt);if(shake>0)shake*=.85;
+}
+function grab(){if(!playing)return;player.grabbing=true;player.grabT=.18;grabBtn.classList.add('active');setTimeout(()=>grabBtn.classList.remove('active'),120);let best=null,bd=150;
+for(const s of snack){if(s.grabbed)continue;let d=Math.hypot(s.x-player.x,s.y-player.y);if(d<bd){bd=d;best=s}}if(best){best.grabbed=true;if(navigator.vibrate)navigator.vibrate(18)}}
+function showToast(text){toast.textContent=text;toast.classList.add('show');clearTimeout(showToast.t);showToast.t=setTimeout(()=>toast.classList.remove('show'),750)}
+function win(){playing=false;document.getElementById('panel').innerHTML=`<h1><span>Full Moon!</span></h1><p>You collected every snackling and grew to cosmic size.</p><button id="start" onclick="location.reload()">PLAY AGAIN</button>`;menu.classList.remove('hidden')}
+function draw(){ctx.clearRect(0,0,W,H);let sx=shake?(Math.random-.5)*shake:0,sy=shake?(Math.random-.5)*shake:0;ctx.save();ctx.translate(sx,sy);
+  let bg=ctx.createRadialGradient(W*.5,H*.48,40,W*.5,H*.48,Math.max(W,H)*.75);bg.addColorStop(0,'#242447');bg.addColorStop(.55,'#15152d');bg.addColorStop(1,'#080817');ctx.fillStyle=bg;ctx.fillRect(-20,-20,W+40,H+40);
+  ctx.globalAlpha=.45;ctx.fillStyle='#f7fbff';for(let i=0;i<60;i++){let x=(i*137.51%W),y=(i*i*19.7%H);ctx.beginPath();ctx.arc(x,y,i%4===0?1.4:.7,0,7);ctx.fill()}ctx.globalAlpha=1;
+  ctx.strokeStyle='#ffffff0b';ctx.lineWidth=1;for(let r=100;r<600;r+=100){ctx.beginPath();ctx.arc(W*.5,H*.52,r,0,7);ctx.stroke()}
+  for(const s of snack){ctx.save();ctx.translate(s.x,s.y);let pulse=1+Math.sin(s.phase)*.09;ctx.scale(pulse,pulse);ctx.shadowBlur=20;ctx.shadowColor=s.color;ctx.fillStyle=s.color;ctx.beginPath();ctx.arc(0,0,s.r,0,7);ctx.fill();ctx.shadowBlur=0;ctx.fillStyle='#30304e';ctx.beginPath();ctx.arc(-4,-3,2,0,7);ctx.arc(4,-3,2,0,7);ctx.fill();ctx.fillStyle='#fff';ctx.beginPath();ctx.ellipse(-5,4,3,2,.2,0,7);ctx.fill();ctx.restore()}
+  ctx.save();ctx.translate(player.x,player.y);if(player.grabT>0){ctx.strokeStyle='#ffd4eb';ctx.globalAlpha=player.grabT/.18;ctx.lineWidth=3;ctx.beginPath();ctx.arc(0,0,player.r+22,0,7);ctx.stroke();ctx.globalAlpha=1}
+  ctx.shadowBlur=30;ctx.shadowColor='#ffcf75aa';let grad=ctx.createRadialGradient(-10,-12,4,0,0,player.r);grad.addColorStop(0,'#fff1b2');grad.addColorStop(.45,'#ffc857');grad.addColorStop(1,'#ef8b67');ctx.fillStyle=grad;ctx.beginPath();ctx.arc(0,0,player.r,0,7);ctx.fill();ctx.shadowBlur=0;
+  ctx.fillStyle='#73465e';ctx.beginPath();ctx.ellipse(-player.r*.28,-player.r*.18,player.r*.09,player.r*.12,.2,0,7);ctx.ellipse(player.r*.28,-player.r*.18,player.r*.09,player.r*.12,-.2,0,7);ctx.fill();
+  ctx.fillStyle='#fff5c9';ctx.beginPath();ctx.ellipse(-player.r*.06,player.r*.12,player.r*.16,player.r*.09,0,0,7);ctx.fill();ctx.fillStyle='#8c5069';ctx.beginPath();ctx.arc(0,player.r*.12,player.r*.09,0,Math.PI);ctx.fill();ctx.restore();ctx.restore();
+}
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key===' '){e.preventDefault();grab()}});addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);canvas.addEventListener('pointerdown',e=>{if(!playing)return;let a=canvas.getBoundingRect?.()});
+grabBtn.addEventListener('pointerdown',e=>{e.prevent(e);grab()});
+let touchMove=null,stick=document.getElementById('stick'),knob=document.getElementById('knob');stick.addEventListener('pointerdown',e=>{stick.setPointerCapture(e.pointerId);moveStick(e)});stick.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType==='touch')moveStick(e)});function moveStick(e){let r=stick.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;let dx=e.clientX-cx,dy=e.clientY-cy,l=Math.hypot(dx,dy)||1,m=Math.min(32,l);touchMove={x:dx/l,y:dy/l};knob.style.left=(32+dx/l*m)+'px';knob.style.top=(32+dy/l*m)+'px'};stick.addEventListener('pointerup',()=>{touchMove=null;knob.style.left='32px';knob.style.top='32px'});stick.addEventListener('pointercancel',()=>{touchMove=null;knob.style.left='32px';knob.style.top='32px'});
+document.getElementById('start').addEventListener('click',()=>{menu.classList.add('hidden');reset();playing=true});
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
